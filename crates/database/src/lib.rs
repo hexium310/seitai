@@ -10,3 +10,4 @@ pub mod soundsticker;
 pub mod speaker;
 pub mod sticker;
 pub mod user;
+pub mod voice_connection;

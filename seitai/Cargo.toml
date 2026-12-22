@@ -6,6 +6,9 @@ edition = "2024"
 [dependencies.anyhow]
 workspace = true
 
+[dependencies.chrono]
+workspace = true
+
 [dependencies.clap]
 version = "4.6.10"
 features = ["derive"]

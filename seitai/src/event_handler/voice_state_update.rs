@@ -1,6 +1,5 @@
-use std::convert::Infallible;
-
 use anyhow::{Context as _, Result};
+use database::voice_connection;
 use ordered_float::NotNan;
 use serenity::all::{ChannelType, Context, GuildId, VoiceState};
 use songbird::input::Input;
@@ -93,13 +92,15 @@ where
         Ok(())
     }
 
-    async fn handle_bot_left(&self) -> std::result::Result<(), Infallible> {
+    async fn handle_bot_left(&self) -> Result<()> {
         let Some(guild_id) = self.new_state.guild_id else {
             return Ok(());
         };
 
         let mut connections = self.event_handler.connections.lock().await;
         connections.remove(&guild_id);
+
+        voice_connection::delete_by_guild_ids(&self.event_handler.database, [guild_id.get()]).await?;
 
         Ok(())
     }

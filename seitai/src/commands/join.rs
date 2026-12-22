@@ -1,4 +1,5 @@
 use anyhow::{Context as _, Result};
+use database::PgPool;
 use hashbrown::HashMap;
 use ordered_float::NotNan;
 use serenity::{
@@ -12,7 +13,7 @@ use songbird::input::Input;
 use crate::{
     audio::{cache::PredefinedUtterance, Audio, AudioRepository},
     speaker::Speaker,
-    utils::{get_guild, get_manager, respond},
+    utils::{self, get_guild, get_manager, respond},
 };
 
 pub(crate) async fn run<Repository>(
@@ -20,6 +21,7 @@ pub(crate) async fn run<Repository>(
     audio_repository: &Repository,
     connections: &mut HashMap<GuildId, ChannelId>,
     interaction: &CommandInteraction,
+    pool: &PgPool,
 ) -> Result<()>
 where
     Repository: AudioRepository<Input = Input> + Send + Sync,
@@ -54,13 +56,7 @@ where
         },
     };
 
-    let manager = get_manager(context).await?;
-    let call = manager.get_or_insert(guild.id);
-
-    let join = { call.lock().await.join(connect_to).await? };
-    join.await?;
-
-    connections.insert(guild.id, interaction.channel_id);
+    utils::join(context, pool, guild.id, connect_to, interaction.channel_id, connections).await?;
 
     let message = CreateInteractionResponseMessage::new().embed(
         CreateEmbed::new()
@@ -70,6 +66,9 @@ where
     respond(context, interaction, &message).await?;
 
     {
+        let manager = get_manager(context).await?;
+        let call = manager.get_or_insert(guild.id);
+
         let mut call = call.lock().await;
 
         let audio = Audio {
