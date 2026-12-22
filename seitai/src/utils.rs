@@ -2,7 +2,6 @@ use std::{borrow::Cow, sync::{Arc, LazyLock}};
 
 use anyhow::{Context as _, Result};
 use chrono::{DateTime, TimeDelta, Utc};
-use database::{PgPool, voice_connection};
 use futures::lock::Mutex;
 use hashbrown::HashMap;
 use serenity::{
@@ -88,7 +87,6 @@ pub(crate) fn to_expires_at(datetime: DateTime<Utc>) -> DateTime<Utc> {
 
 pub(crate) async fn join(
     context: &Context,
-    pool: &PgPool,
     guild_id: GuildId,
     voice_channel_id: ChannelId,
     text_channel_id: ChannelId,
@@ -101,15 +99,6 @@ pub(crate) async fn join(
     join.await?;
 
     connections.insert(guild_id, text_channel_id);
-    let now = Utc::now();
-    voice_connection::create(
-        pool,
-        guild_id.into(),
-        Some(voice_channel_id.into()),
-        Some(text_channel_id.into()),
-        now,
-        to_expires_at(now),
-    ).await?;
 
     Ok(())
 }

@@ -1,4 +1,5 @@
 use anyhow::{Context as _, Result};
+use chrono::Utc;
 use database::voice_connection;
 use ordered_float::NotNan;
 use serenity::all::{ChannelType, Context, GuildId, VoiceState};
@@ -10,6 +11,7 @@ use crate::{
     event_handler::Handler,
     songbird_manager::SongbirdManager,
     speaker::Speaker,
+    utils::to_expires_at,
 };
 
 #[allow(unused)]
@@ -67,9 +69,18 @@ where
         if is_bot {
             let mut connections = self.event_handler.connections.lock().await;
             connections.insert(guild_id, channel_id);
+
+            let now = Utc::now();
+
+            voice_connection::update(
+                &self.event_handler.database,
+                guild_id.into(),
+                now,
+                to_expires_at(now),
+            ).await?;
         }
 
-        let user_is = (!is_bot)
+        let utterance_user = (!is_bot)
             .then(|| {
                 let member = self.new_state.member.as_ref()?;
                 let user = &member.user;
@@ -77,9 +88,9 @@ where
                 Some(format!("{name}さんが"))
             })
             .flatten();
-        let connected = Some(PredefinedUtterance::Connected.as_ref().to_string());
+        let utterance_has_just_connected = Some(PredefinedUtterance::Connected.as_ref().to_string());
 
-        for text in [user_is, connected].into_iter().flatten() {
+        for text in [utterance_user, utterance_has_just_connected].into_iter().flatten() {
             let audio = Audio {
                 text,
                 speaker: SYSTEM_SPEAKER.to_string(),

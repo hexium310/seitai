@@ -96,22 +96,12 @@ impl From<DatabaseVoiceConnectionWithIsExpiredRow> for VoiceConnection {
 pub async fn create(
     pool: &PgPool,
     guild_id: u64,
-    voice_channel_id: Option<u64>,
-    text_channel_id: Option<u64>,
+    voice_channel_id: u64,
+    text_channel_id: u64,
     last_connected_at: DateTime<Utc>,
     expires_at: DateTime<Utc>,
 ) -> Result<VoiceConnection> {
     let mut tx = pool.begin().await?;
-
-    let update_colmuns = [
-        voice_channel_id.map(|_| DatabaseVoiceConnection::VoiceChannelId),
-        text_channel_id.map(|_| DatabaseVoiceConnection::TextChannelId),
-        Some(DatabaseVoiceConnection::LastConnectedAt),
-        Some(DatabaseVoiceConnection::ExpiresAt),
-        Some(DatabaseVoiceConnection::UpdatedAt),
-    ]
-        .into_iter()
-        .flatten();
 
     let (sql, values) = Query::insert()
         .into_table(DatabaseVoiceConnection::Table)
@@ -133,9 +123,64 @@ pub async fn create(
         ])
         .on_conflict(
             OnConflict::column(DatabaseVoiceConnection::GuildId)
-                .update_columns(update_colmuns)
+                .update_columns([
+                    DatabaseVoiceConnection::VoiceChannelId,
+                    DatabaseVoiceConnection::TextChannelId,
+                    DatabaseVoiceConnection::LastConnectedAt,
+                    DatabaseVoiceConnection::ExpiresAt,
+                    DatabaseVoiceConnection::UpdatedAt,
+                ])
                 .to_owned(),
         )
+        .returning(
+            Query::returning()
+                .columns([
+                    DatabaseVoiceConnection::Id,
+                    DatabaseVoiceConnection::GuildId,
+                    DatabaseVoiceConnection::VoiceChannelId,
+                    DatabaseVoiceConnection::TextChannelId,
+                    DatabaseVoiceConnection::LastConnectedAt,
+                    DatabaseVoiceConnection::ExpiresAt,
+                    DatabaseVoiceConnection::CreatedAt,
+                    DatabaseVoiceConnection::UpdatedAt,
+                ]),
+        )
+        .build_sqlx(PostgresQueryBuilder);
+
+    let voice_connection = match sqlx::query_as_with::<_, DatabaseVoiceConnectionRow, _>(AssertSqlSafe(sql.as_str()), values)
+        .fetch_one(&mut *tx)
+        .await
+    {
+        Ok(row) => row.into(),
+        Err(err) => {
+            tracing::error!("failed to insert record to voice_connection\nError: {err:?}");
+            return Err(err.into())
+        },
+    };
+
+    tx.commit().await?;
+
+    Ok(voice_connection)
+}
+
+#[tracing::instrument(skip(pool))]
+pub async fn update(
+    pool: &PgPool,
+    guild_id: u64,
+    last_connected_at: DateTime<Utc>,
+    expires_at: DateTime<Utc>,
+) -> Result<VoiceConnection> {
+    let mut tx = pool.begin().await?;
+
+    let (sql, values) = Query::update()
+        .table(DatabaseVoiceConnection::Table)
+        .values([
+            (DatabaseVoiceConnection::GuildId, guild_id.into()),
+            (DatabaseVoiceConnection::LastConnectedAt, last_connected_at.into()),
+            (DatabaseVoiceConnection::ExpiresAt, expires_at.into()),
+            (DatabaseVoiceConnection::UpdatedAt, Expr::current_timestamp()),
+        ])
+        .and_where(Expr::col(DatabaseVoiceConnection::GuildId).eq(guild_id))
         .returning(
             Query::returning()
                 .columns([

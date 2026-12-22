@@ -44,16 +44,27 @@ where
         let expired_connection_guild_ids = expired_connections.into_iter().map(|connection| connection.guild_id);
         voice_connection::delete_by_guild_ids(&self.event_handler.database, expired_connection_guild_ids).await?;
 
+        // TOOD: If there is no one in the voice channnel, it aborts reconnnection
         let reconnections = valid_connections
             .into_iter()
             .map(async |connection| {
                 utils::join(
                     self.context,
-                    &self.event_handler.database,
                     connection.guild_id.into(),
                     connection.voice_channel_id.into(),
                     connection.text_channel_id.into(),
                     &mut *self.event_handler.connections.lock().await,
+                ).await?;
+
+                let now = Utc::now();
+
+                voice_connection::create(
+                    &self.event_handler.database,
+                    connection.guild_id,
+                    connection.voice_channel_id,
+                    connection.text_channel_id,
+                    now,
+                    utils::to_expires_at(now),
                 ).await
             });
 
