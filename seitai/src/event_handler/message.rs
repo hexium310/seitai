@@ -196,10 +196,6 @@ where
             return Ok(());
         };
 
-        let Some(channel_id) = self.observer.channel_id().await? else {
-            return Ok(());
-        };
-
         for text in lines {
             let audio = Audio {
                 text: text.to_string(),
@@ -210,11 +206,9 @@ where
             self.observer.enqueue(audio, &self.event_handler.audio_repository).await?;
 
             let now = Utc::now();
-            voice_connection::create(
+            voice_connection::update(
                 &self.event_handler.database,
                 guild_id.into(),
-                Some(channel_id.into()),
-                Some(self.message.channel_id.into()),
                 now,
                 utils::to_expires_at(now),
             ).await?;

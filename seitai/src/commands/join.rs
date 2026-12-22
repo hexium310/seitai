@@ -1,5 +1,6 @@
 use anyhow::{Context as _, Result};
-use database::PgPool;
+use chrono::Utc;
+use database::{PgPool, voice_connection};
 use hashbrown::HashMap;
 use ordered_float::NotNan;
 use serenity::{
@@ -13,7 +14,7 @@ use songbird::input::Input;
 use crate::{
     audio::{cache::PredefinedUtterance, Audio, AudioRepository},
     speaker::Speaker,
-    utils::{self, get_guild, get_manager, respond},
+    utils::{self, get_guild, get_manager, respond, to_expires_at},
 };
 
 pub(crate) async fn run<Repository>(
@@ -56,7 +57,18 @@ where
         },
     };
 
-    utils::join(context, pool, guild.id, connect_to, interaction.channel_id, connections).await?;
+    utils::join(context, guild.id, connect_to, interaction.channel_id, connections).await?;
+
+    let now = Utc::now();
+
+    voice_connection::create(
+        pool,
+        guild.id.into(),
+        connect_to.into(),
+        interaction.channel_id.into(),
+        now,
+        to_expires_at(now),
+    ).await?;
 
     let message = CreateInteractionResponseMessage::new().embed(
         CreateEmbed::new()
