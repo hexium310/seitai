@@ -23,7 +23,7 @@ where
             "dictionary" => commands::dictionary::run(self.context, &self.event_handler.audio_repository, command).await,
             "help" => commands::help::run(self.context, command).await,
             "join" => {
-                commands::join::run(self.context, &self.event_handler.audio_repository, &mut *self.event_handler.connections.lock().await, command).await
+                commands::join::run(self.context, &self.event_handler.audio_repository, &mut *self.event_handler.connections.lock().await, command, &self.event_handler.database).await
             },
             "leave" => commands::leave::run(self.context, command).await,
             "voice" => commands::voice::run(self.context, command, &self.event_handler.database, &self.event_handler.speaker).await,

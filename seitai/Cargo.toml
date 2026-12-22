@@ -3,6 +3,9 @@ name = "seitai"
 version = "0.2.6"
 edition = "2024"
 
+[dependencies]
+chrono = { version = "0.4.45", default-features = false, features = ["std", "clock"] }
+
 [dependencies.anyhow]
 workspace = true
 

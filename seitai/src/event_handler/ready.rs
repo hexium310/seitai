@@ -1,8 +1,11 @@
 use anyhow::{Context as _, Result};
+use chrono::Utc;
+use database::voice_connection;
+use futures::future;
 use serenity::all::{Context, CreateCommand, Ready};
 use songbird::input::Input;
 
-use crate::{audio::AudioRepository, commands, event_handler::Handler};
+use crate::{audio::AudioRepository, commands, event_handler::Handler, utils};
 
 #[allow(unused)]
 struct ReadyHandler<'a, Repository> {
@@ -31,6 +34,34 @@ where
         Ok(())
     }
 
+    async fn reconnect_or_discard_old_connection(&self) -> Result<()> {
+        let now = Utc::now();
+        let connections = voice_connection::fetch_all(&self.event_handler.database, Some(now)).await?;
+        let (expired_connections, valid_connections) = connections
+            .into_iter()
+            .partition::<Vec<_>, _>(|connection| connection.is_expired.unwrap_or(false));
+
+        let expired_connection_guild_ids = expired_connections.into_iter().map(|connection| connection.guild_id);
+        voice_connection::delete_by_guild_ids(&self.event_handler.database, expired_connection_guild_ids).await?;
+
+        let reconnections = valid_connections
+            .into_iter()
+            .map(async |connection| {
+                utils::join(
+                    self.context,
+                    &self.event_handler.database,
+                    connection.guild_id.into(),
+                    connection.voice_channel_id.into(),
+                    connection.text_channel_id.into(),
+                    &mut *self.event_handler.connections.lock().await,
+                ).await
+            });
+
+        future::try_join_all(reconnections).await?;
+
+        Ok(())
+    }
+
     async fn handle(&self) -> Result<()> {
         tracing::info!("{} is ready", self.ready.user.name);
 
@@ -44,6 +75,7 @@ where
         ];
 
         self.set_commands(commands).await?;
+        self.reconnect_or_discard_old_connection().await?;
 
         Ok(())
     }

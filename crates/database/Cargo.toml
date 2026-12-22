@@ -9,17 +9,22 @@ doctest = false
 [dependencies.anyhow]
 workspace = true
 
+[dependencies.chrono]
+version = "0.4.45"
+default-features = false
+features = ["std", "clock"]
+
 [dependencies.futures]
 version = "0.3.34"
 
 [dependencies.sea-query]
 version = "1.0.2"
 default-features = false
-features = ["backend-postgres", "derive", "thread-safe", "with-uuid"]
+features = ["backend-postgres", "derive", "thread-safe", "with-chrono", "with-uuid"]
 
 [dependencies.sea-query-sqlx]
 version = "0.9.1"
-features = ["sqlx-postgres", "with-uuid"]
+features = ["sqlx-postgres", "with-chrono", "with-uuid"]
 
 [dependencies.serde]
 workspace = true
