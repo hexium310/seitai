@@ -2,7 +2,7 @@ use anyhow::{Context as _, Result};
 use chrono::Utc;
 use database::voice_connection;
 use ordered_float::NotNan;
-use serenity::all::{ChannelType, Context, GuildId, VoiceState};
+use serenity::all::{ChannelId, ChannelType, Context, GuildId, UserId, VoiceState};
 use songbird::input::Input;
 
 use crate::{
@@ -39,11 +39,16 @@ struct VoiceStateChange<'a> {
 
 #[derive(Debug)]
 enum VoiceStateKind {
-    Joined,
-    Left,
-    Moved,
-    Other,
-    Unreachable,
+    Joined(VoiceStateDispatcher),
+    Left(VoiceStateDispatcher),
+    Moved(VoiceStateDispatcher),
+    Others,
+}
+
+#[derive(Debug)]
+enum VoiceStateDispatcher {
+    Me,
+    User(UserId),
 }
 
 const SYSTEM_SPEAKER: &str = "1";
@@ -59,38 +64,22 @@ where
         Self { event_handler, context, old_state, new_state, observer, change }
     }
 
-    async fn handle_joined(&self) -> Result<()> {
-        let (Some(guild_id), Some(channel_id)) = (self.new_state.guild_id, self.new_state.channel_id) else {
+    async fn handle_user_joined(&self, user_id: UserId) -> Result<()> {
+        let Some(guild_id) = self.observer.guild_id() else {
             return Ok(());
         };
 
-        let is_bot = self.change.is_bot().await;
+        let user = user_id.to_user(&self.context.http).await?;
+        let name = user
+            .nick_in(&self.context.http, guild_id)
+            .await
+            .or(user.global_name)
+            .unwrap_or(user.name);
 
-        if is_bot {
-            let mut connections = self.event_handler.connections.lock().await;
-            connections.insert(guild_id, channel_id);
+        let utterance_user = format!("{name}さんが");
+        let utterance_has_just_connected = PredefinedUtterance::Connected.to_string();
 
-            let now = Utc::now();
-
-            voice_connection::update(
-                &self.event_handler.database,
-                guild_id.into(),
-                now,
-                to_expires_at(now),
-            ).await?;
-        }
-
-        let utterance_user = (!is_bot)
-            .then(|| {
-                let member = self.new_state.member.as_ref()?;
-                let user = &member.user;
-                let name = member.nick.as_ref().or(user.global_name.as_ref()).unwrap_or(&user.name);
-                Some(format!("{name}さんが"))
-            })
-            .flatten();
-        let utterance_has_just_connected = Some(PredefinedUtterance::Connected.as_ref().to_string());
-
-        for text in [utterance_user, utterance_has_just_connected].into_iter().flatten() {
+        for text in [utterance_user, utterance_has_just_connected] {
             let audio = Audio {
                 text,
                 speaker: SYSTEM_SPEAKER.to_string(),
@@ -99,6 +88,45 @@ where
 
             self.observer.enqueue(audio, &self.event_handler.audio_repository).await?;
         }
+
+        let now = Utc::now();
+
+        voice_connection::update(
+            &self.event_handler.database,
+            guild_id.into(),
+            now,
+            to_expires_at(now),
+        ).await?;
+
+        Ok(())
+    }
+
+    async fn handle_bot_joined(&self) -> Result<()> {
+        let (Some(guild_id), Some(channel_id)) = (self.observer.guild_id(), self.observer.channel_id().await?) else {
+            return Ok(());
+        };
+
+        let utterance_has_just_connected = PredefinedUtterance::Connected.to_string();
+
+        let audio = Audio {
+            text: utterance_has_just_connected,
+            speaker: SYSTEM_SPEAKER.to_string(),
+            speed: NotNan::new(Speaker::default_speed()).unwrap(),
+        };
+
+        self.observer.enqueue(audio, &self.event_handler.audio_repository).await?;
+
+        let mut connections = self.event_handler.connections.lock().await;
+        connections.insert(guild_id, channel_id);
+
+        let now = Utc::now();
+
+        voice_connection::update(
+            &self.event_handler.database,
+            guild_id.into(),
+            now,
+            to_expires_at(now),
+        ).await?;
 
         Ok(())
     }
@@ -139,11 +167,14 @@ where
     }
 
     async fn handle(&self) -> Result<()> {
-        match self.change.kind() {
-            VoiceStateKind::Joined if self.new_state.channel_id == self.observer.channel_id().await? && !self.change.is_bot().await => self.handle_joined().await?,
-            VoiceStateKind::Left if self.change.is_bot().await => self.handle_bot_left().await?,
-            VoiceStateKind::Left => self.handle_left().await?,
-            _ => (),
+        match self.change.kind().await {
+            VoiceStateKind::Joined(VoiceStateDispatcher::Me) => self.handle_bot_joined().await?,
+            VoiceStateKind::Joined(VoiceStateDispatcher::User(user_id))=> self.handle_user_joined(user_id).await?,
+            VoiceStateKind::Left(VoiceStateDispatcher::Me) => self.handle_bot_left().await?,
+            VoiceStateKind::Left(VoiceStateDispatcher::User(_)) => self.handle_left().await?,
+            VoiceStateKind::Moved(VoiceStateDispatcher::Me) => (),
+            VoiceStateKind::Moved(VoiceStateDispatcher::User(_)) => (),
+            VoiceStateKind::Others => (),
         }
 
         Ok(())
@@ -165,21 +196,35 @@ impl<'a> VoiceStateChange<'a> {
         ),
         skip_all,
     )]
-    fn kind(&self) -> VoiceStateKind {
+    async fn kind(&self) -> VoiceStateKind {
+        let target_user = if self.is_me().await {
+            VoiceStateDispatcher::Me
+        } else {
+            VoiceStateDispatcher::User(self.new_state.user_id)
+        };
+
+        let is_observed = self.observer.is_observed(self.new_state.channel_id).await;
+
         match &self.old_state {
-            Some(old_state) => match (old_state.channel_id, self.new_state.channel_id) {
-                (Some(old_channel_id), Some(new_channel_id)) if old_channel_id != new_channel_id => VoiceStateKind::Moved,
-                (Some(_), None) => VoiceStateKind::Left,
-                _ => VoiceStateKind::Other,
+            Some(old_state) => {
+                let was_observed = self.observer.is_observed(old_state.channel_id).await;
+                match (old_state.channel_id, self.new_state.channel_id) {
+                    (Some(old_channel_id), Some(new_channel_id)) if is_observed && old_channel_id != new_channel_id => VoiceStateKind::Moved(target_user),
+                    // Reconnection
+                    (Some(_), Some(_)) if is_observed && old_state.session_id != self.new_state.session_id => VoiceStateKind::Joined(target_user),
+                    (Some(_), None) if was_observed => VoiceStateKind::Left(target_user),
+                    _ => VoiceStateKind::Others,
+                }
             },
             None => match self.new_state.channel_id {
-                Some(_) => VoiceStateKind::Joined,
-                None => VoiceStateKind::Unreachable,
+                Some(_) if is_observed => VoiceStateKind::Joined(target_user),
+                Some(_) => VoiceStateKind::Others,
+                None => unreachable!(),
             },
         }
     }
 
-    async fn is_bot(&self) -> bool {
+    async fn is_me(&self) -> bool {
         self.observer.id().await.is_ok_and(|bot_id| bot_id == self.new_state.user_id)
     }
 }
@@ -191,6 +236,10 @@ impl<'a> VoiceStateObserver<'a> {
             new_state,
             songbird_manager: SongbirdManager::new(context),
         }
+    }
+
+    async fn is_observed(&self, channel_id: Option<ChannelId>) -> bool {
+        self.channel_id().await.is_ok_and(|observed_channel_id| observed_channel_id == channel_id)
     }
 }
 
