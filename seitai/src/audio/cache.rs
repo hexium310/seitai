@@ -1,8 +1,8 @@
 use std::{marker::PhantomData, str::FromStr};
 
-use strum::{AsRefStr, EnumString};
+use strum::{AsRefStr, Display, EnumString};
 
-#[derive(Debug, Clone, EnumString, AsRefStr)]
+#[derive(Debug, Clone, EnumString, AsRefStr, Display)]
 pub(crate) enum PredefinedUtterance {
     #[strum(serialize = "コード省略")]
     Code,
