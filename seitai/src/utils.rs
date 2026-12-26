@@ -102,3 +102,12 @@ pub(crate) async fn join(
 
     Ok(())
 }
+
+pub(crate) async fn leave(context: &Context, guild_id: GuildId) -> Result<()> {
+    let manager = get_manager(context).await?;
+    let call = manager.get_or_insert(guild_id);
+
+    call.lock().await.leave().await?;
+
+    Ok(())
+}

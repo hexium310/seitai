@@ -15,7 +15,7 @@ pub(crate) enum DatabaseVoiceConnection {
     GuildId,
     VoiceChannelId,
     TextChannelId,
-    LastConnectedAt,
+    LastActiveAt,
     ExpiresAt,
     CreatedAt,
     UpdatedAt,
@@ -30,7 +30,7 @@ pub(crate) struct  DatabaseVoiceConnectionRow {
     text_channel_id: i64,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
-    last_connected_at: DateTime<Utc>,
+    last_active_at: DateTime<Utc>,
     expires_at: DateTime<Utc>,
 }
 
@@ -42,7 +42,7 @@ pub(crate) struct  DatabaseVoiceConnectionWithIsExpiredRow {
     text_channel_id: i64,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
-    last_connected_at: DateTime<Utc>,
+    last_active_at: DateTime<Utc>,
     expires_at: DateTime<Utc>,
     is_expired: Option<bool>,
 }
@@ -55,7 +55,7 @@ pub struct VoiceConnection {
     pub text_channel_id: u64,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
-    pub last_connected_at: DateTime<Utc>,
+    pub last_active_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
     pub is_expired: Option<bool>,
 }
@@ -69,7 +69,7 @@ impl From<DatabaseVoiceConnectionRow> for VoiceConnection {
             text_channel_id: value.text_channel_id as u64,
             created_at: value.created_at,
             updated_at: value.updated_at,
-            last_connected_at: value.last_connected_at,
+            last_active_at: value.last_active_at,
             expires_at: value.expires_at,
             is_expired: None,
         }
@@ -85,7 +85,7 @@ impl From<DatabaseVoiceConnectionWithIsExpiredRow> for VoiceConnection {
             text_channel_id: value.text_channel_id as u64,
             created_at: value.created_at,
             updated_at: value.updated_at,
-            last_connected_at: value.last_connected_at,
+            last_active_at: value.last_active_at,
             expires_at: value.expires_at,
             is_expired: value.is_expired,
         }
@@ -98,7 +98,7 @@ pub async fn create(
     guild_id: u64,
     voice_channel_id: u64,
     text_channel_id: u64,
-    last_connected_at: DateTime<Utc>,
+    last_active_at: DateTime<Utc>,
     expires_at: DateTime<Utc>,
 ) -> Result<VoiceConnection> {
     let mut tx = pool.begin().await?;
@@ -109,7 +109,7 @@ pub async fn create(
             DatabaseVoiceConnection::GuildId,
             DatabaseVoiceConnection::VoiceChannelId,
             DatabaseVoiceConnection::TextChannelId,
-            DatabaseVoiceConnection::LastConnectedAt,
+            DatabaseVoiceConnection::LastActiveAt,
             DatabaseVoiceConnection::ExpiresAt,
             DatabaseVoiceConnection::UpdatedAt,
         ])
@@ -117,7 +117,7 @@ pub async fn create(
             guild_id.into(),
             voice_channel_id.into(),
             text_channel_id.into(),
-            last_connected_at.into(),
+            last_active_at.into(),
             expires_at.into(),
             Expr::current_timestamp(),
         ])
@@ -126,7 +126,7 @@ pub async fn create(
                 .update_columns([
                     DatabaseVoiceConnection::VoiceChannelId,
                     DatabaseVoiceConnection::TextChannelId,
-                    DatabaseVoiceConnection::LastConnectedAt,
+                    DatabaseVoiceConnection::LastActiveAt,
                     DatabaseVoiceConnection::ExpiresAt,
                     DatabaseVoiceConnection::UpdatedAt,
                 ])
@@ -139,7 +139,7 @@ pub async fn create(
                     DatabaseVoiceConnection::GuildId,
                     DatabaseVoiceConnection::VoiceChannelId,
                     DatabaseVoiceConnection::TextChannelId,
-                    DatabaseVoiceConnection::LastConnectedAt,
+                    DatabaseVoiceConnection::LastActiveAt,
                     DatabaseVoiceConnection::ExpiresAt,
                     DatabaseVoiceConnection::CreatedAt,
                     DatabaseVoiceConnection::UpdatedAt,
@@ -167,7 +167,7 @@ pub async fn create(
 pub async fn update(
     pool: &PgPool,
     guild_id: u64,
-    last_connected_at: DateTime<Utc>,
+    last_active_at: DateTime<Utc>,
     expires_at: DateTime<Utc>,
 ) -> Result<VoiceConnection> {
     let mut tx = pool.begin().await?;
@@ -176,7 +176,7 @@ pub async fn update(
         .table(DatabaseVoiceConnection::Table)
         .values([
             (DatabaseVoiceConnection::GuildId, guild_id.into()),
-            (DatabaseVoiceConnection::LastConnectedAt, last_connected_at.into()),
+            (DatabaseVoiceConnection::LastActiveAt, last_active_at.into()),
             (DatabaseVoiceConnection::ExpiresAt, expires_at.into()),
             (DatabaseVoiceConnection::UpdatedAt, Expr::current_timestamp()),
         ])
@@ -188,7 +188,7 @@ pub async fn update(
                     DatabaseVoiceConnection::GuildId,
                     DatabaseVoiceConnection::VoiceChannelId,
                     DatabaseVoiceConnection::TextChannelId,
-                    DatabaseVoiceConnection::LastConnectedAt,
+                    DatabaseVoiceConnection::LastActiveAt,
                     DatabaseVoiceConnection::ExpiresAt,
                     DatabaseVoiceConnection::CreatedAt,
                     DatabaseVoiceConnection::UpdatedAt,
@@ -216,22 +216,21 @@ pub async fn update(
 pub async fn fetch_all(pool: &PgPool, now: Option<DateTime<Utc>>) -> Result<Vec<VoiceConnection>> {
     let mut tx = pool.begin().await?;
 
-    let now = now.map(Expr::value).unwrap_or_else(Expr::current_timestamp);
+    let now = now.map(Expr::val).unwrap_or_else(Expr::current_timestamp);
 
     let (sql, values) = Query::select()
         .from(DatabaseVoiceConnection::Table)
-        .expr(Expr::column(DatabaseVoiceConnection::Id))
         .columns([
             DatabaseVoiceConnection::Id,
             DatabaseVoiceConnection::GuildId,
             DatabaseVoiceConnection::VoiceChannelId,
             DatabaseVoiceConnection::TextChannelId,
-            DatabaseVoiceConnection::LastConnectedAt,
+            DatabaseVoiceConnection::LastActiveAt,
             DatabaseVoiceConnection::ExpiresAt,
             DatabaseVoiceConnection::CreatedAt,
             DatabaseVoiceConnection::UpdatedAt,
         ])
-        .expr_as(Expr::column(DatabaseVoiceConnection::ExpiresAt).lte(now), DatabaseVoiceConnection::IsExpired)
+        .expr_as(Expr::col(DatabaseVoiceConnection::ExpiresAt).lte(now), DatabaseVoiceConnection::IsExpired)
         .build_sqlx(PostgresQueryBuilder);
 
     let voice_connections = match sqlx::query_as_with::<_, DatabaseVoiceConnectionWithIsExpiredRow, _>(AssertSqlSafe(sql.as_str()), values)
@@ -268,7 +267,7 @@ where
                     DatabaseVoiceConnection::GuildId,
                     DatabaseVoiceConnection::VoiceChannelId,
                     DatabaseVoiceConnection::TextChannelId,
-                    DatabaseVoiceConnection::LastConnectedAt,
+                    DatabaseVoiceConnection::LastActiveAt,
                     DatabaseVoiceConnection::ExpiresAt,
                     DatabaseVoiceConnection::CreatedAt,
                     DatabaseVoiceConnection::UpdatedAt,
@@ -306,7 +305,7 @@ pub async fn delete_all(pool: &PgPool) -> Result<Vec<VoiceConnection>> {
                     DatabaseVoiceConnection::GuildId,
                     DatabaseVoiceConnection::VoiceChannelId,
                     DatabaseVoiceConnection::TextChannelId,
-                    DatabaseVoiceConnection::LastConnectedAt,
+                    DatabaseVoiceConnection::LastActiveAt,
                     DatabaseVoiceConnection::ExpiresAt,
                     DatabaseVoiceConnection::CreatedAt,
                     DatabaseVoiceConnection::UpdatedAt,
