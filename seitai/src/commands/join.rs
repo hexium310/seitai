@@ -1,9 +1,7 @@
 use anyhow::Result;
 use chrono::Utc;
 use database::{PgPool, voice_connection};
-use hashbrown::HashMap;
 use serenity::{
-    all::{ChannelId, GuildId},
     builder::{CreateCommand, CreateEmbed, CreateInteractionResponseMessage},
     client::Context,
     model::{application::CommandInteraction, Colour},
@@ -14,7 +12,6 @@ use crate::utils::{self, get_guild, respond, to_expires_at}
 
 pub(crate) async fn run(
     context: &Context,
-    connections: &mut HashMap<GuildId, ChannelId>,
     interaction: &CommandInteraction,
     pool: &PgPool,
 ) -> Result<()>
@@ -49,7 +46,7 @@ pub(crate) async fn run(
         },
     };
 
-    utils::join(context, guild.id, connect_to, interaction.channel_id, connections).await?;
+    utils::join(context, guild.id, connect_to).await?;
 
     let now = Utc::now();
 

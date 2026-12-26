@@ -102,7 +102,7 @@ where
     }
 
     async fn handle_bot_joined(&self) -> Result<()> {
-        let (Some(guild_id), Some(channel_id)) = (self.observer.guild_id(), self.observer.channel_id().await?) else {
+        let Some(guild_id) = self.observer.guild_id() else {
             return Ok(());
         };
 
@@ -115,9 +115,6 @@ where
         };
 
         self.observer.enqueue(audio, &self.event_handler.audio_repository).await?;
-
-        let mut connections = self.event_handler.connections.lock().await;
-        connections.insert(guild_id, channel_id);
 
         let now = Utc::now();
 
@@ -135,9 +132,6 @@ where
         let Some(guild_id) = self.new_state.guild_id else {
             return Ok(());
         };
-
-        let mut connections = self.event_handler.connections.lock().await;
-        connections.remove(&guild_id);
 
         voice_connection::delete_by_guild_ids(&self.event_handler.database, [guild_id.get()]).await?;
 

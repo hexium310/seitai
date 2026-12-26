@@ -4,7 +4,6 @@ use anyhow::{Context as _, Error, Result};
 use cli::Application;
 use database::{ConnectOptions, PgConnectOptions, PgPool, PgPoolOptions};
 use futures::lock::Mutex;
-use hashbrown::HashMap;
 use time_keeper::TimeKeeper;
 use logging::initialize_logging;
 use serenity::{client::Client, model::gateway::GatewayIntents, prelude::TypeMapKey};
@@ -107,7 +106,6 @@ pub async fn start_bot() {
             database: pool,
             speaker,
             audio_repository,
-            connections: Arc::new(Mutex::new(HashMap::new())),
             time_keeper: Arc::new(Mutex::new(TimeKeeper::new())),
             kanatrans_host,
             kanatrans_port,
