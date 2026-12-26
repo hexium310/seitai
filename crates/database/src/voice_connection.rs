@@ -213,6 +213,42 @@ pub async fn update(
 }
 
 #[tracing::instrument(skip(pool))]
+pub async fn fetch_by_guild_id(pool: &PgPool, guild_id: u64) -> Result<VoiceConnection> {
+    let mut tx = pool.begin().await?;
+
+    let (sql, values) = Query::select()
+        .from(DatabaseVoiceConnection::Table)
+        .columns([
+            DatabaseVoiceConnection::Id,
+            DatabaseVoiceConnection::GuildId,
+            DatabaseVoiceConnection::VoiceChannelId,
+            DatabaseVoiceConnection::TextChannelId,
+            DatabaseVoiceConnection::LastActiveAt,
+            DatabaseVoiceConnection::ExpiresAt,
+            DatabaseVoiceConnection::CreatedAt,
+            DatabaseVoiceConnection::UpdatedAt,
+        ])
+        .and_where(Expr::col(DatabaseVoiceConnection::GuildId).eq(Expr::val(guild_id)))
+        .build_sqlx(PostgresQueryBuilder);
+
+    let voice_connections = match sqlx::query_as_with::<_, DatabaseVoiceConnectionRow, _>(AssertSqlSafe(sql.as_str()), values)
+        .fetch_one(&mut *tx)
+        .await
+    {
+
+        Ok(row) => row.into(),
+        Err(err) => {
+            tracing::error!("failed to get voice_connection\nError: {err:?}");
+            return Err(err.into());
+        },
+    };
+
+    tx.commit().await?;
+
+    Ok(voice_connections)
+}
+
+#[tracing::instrument(skip(pool))]
 pub async fn fetch_all(pool: &PgPool, now: Option<DateTime<Utc>>) -> Result<Vec<VoiceConnection>> {
     let mut tx = pool.begin().await?;
 

@@ -2,9 +2,8 @@ use std::{pin::Pin, sync::Arc};
 
 use database::PgPool;
 use futures::lock::Mutex;
-use hashbrown::HashMap;
 use serenity::{
-    all::{ChannelId as SerenityChannelId, GuildId, VoiceState},
+    all::{GuildId, VoiceState},
     client::{Context, EventHandler},
     model::{application::Interaction, channel::Message, gateway::Ready},
 };
@@ -28,7 +27,6 @@ pub(crate) struct Handler<Repository> {
     pub(crate) database: PgPool,
     pub(crate) speaker: Speaker,
     pub(crate) audio_repository: Repository,
-    pub(crate) connections: Arc<Mutex<HashMap<GuildId, SerenityChannelId>>>,
     pub(crate) time_keeper: Arc<Mutex<TimeKeeper<(GuildId, SoundId)>>>,
     pub(crate) kanatrans_host: String,
     pub(crate) kanatrans_port: u16,

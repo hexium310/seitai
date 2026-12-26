@@ -91,21 +91,19 @@ where
         }
 
         // Skip when bot isn't connnected to channel
-        let Some(channel_id_bot_at) = self.observer.channel_id().await? else {
+        let Some(voice_channel_id) = self.observer.channel_id().await? else {
             return Ok(true);
         };
 
-        let is_voice_channel_bot_at = self
-            .event_handler
-            .connections
-            .lock()
-            .await
-            .get(&guild_id)
-            .is_some_and(|channel_id| &self.message.channel_id == channel_id);
-        let is_text_channel_binded_to_bot = self.message.channel_id == channel_id_bot_at;
+        let stored_connection = voice_connection::fetch_by_guild_id(&self.event_handler.database, guild_id.into()).await?;
+        let stored_voice_channel_id_bot_is_in = stored_connection.voice_channel_id;
+        let stored_text_channel_id_bot_observes = stored_connection.text_channel_id;
+
+        let is_bot_connected = stored_voice_channel_id_bot_is_in == voice_channel_id.get();
+        let is_bot_observing = stored_text_channel_id_bot_observes == self.message.channel_id.get();
 
         // Skip when bot isn't connected to the channel where message was posted
-        if !is_voice_channel_bot_at && !is_text_channel_binded_to_bot {
+        if !is_bot_connected || !is_bot_observing {
             return Ok(true);
         }
 
@@ -116,7 +114,7 @@ where
 
         let is_authored_by_voice_channel_member = channel_bot_at
             .members(&self.context.cache)
-            .with_context(|| format!("failed to get members in channel: {channel_id_bot_at:?}"))?
+            .with_context(|| format!("failed to get members in channel: {voice_channel_id:?}"))?
             .into_iter()
             .map(|member| member.user)
             .any(|user| self.message.author == user);

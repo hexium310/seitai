@@ -92,8 +92,6 @@ where
             self.context,
             connection.guild_id.into(),
             connection.voice_channel_id.into(),
-            connection.text_channel_id.into(),
-            &mut *self.event_handler.connections.lock().await,
         ).await?;
 
         let now = Utc::now();
@@ -124,8 +122,6 @@ where
                 self.context,
                 connection.guild_id.into(),
                 connection.voice_channel_id.into(),
-                connection.text_channel_id.into(),
-                &mut *self.event_handler.connections.lock().await,
             ).await?;
 
             utils::leave(self.context, connection.guild_id.into()).await?;

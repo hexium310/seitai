@@ -3,7 +3,6 @@ use std::{borrow::Cow, sync::{Arc, LazyLock}};
 use anyhow::{Context as _, Result};
 use chrono::{DateTime, TimeDelta, Utc};
 use futures::lock::Mutex;
-use hashbrown::HashMap;
 use serenity::{
     all::{ChannelId, GuildId, User},
     builder::{CreateInteractionResponse, CreateInteractionResponseMessage},
@@ -89,16 +88,12 @@ pub(crate) async fn join(
     context: &Context,
     guild_id: GuildId,
     voice_channel_id: ChannelId,
-    text_channel_id: ChannelId,
-    connections: &mut HashMap<GuildId, ChannelId>,
 ) -> Result<()> {
     let manager = get_manager(context).await?;
     let call = manager.get_or_insert(guild_id);
 
     let join = { call.lock().await.join(voice_channel_id).await? };
     join.await?;
-
-    connections.insert(guild_id, text_channel_id);
 
     Ok(())
 }
