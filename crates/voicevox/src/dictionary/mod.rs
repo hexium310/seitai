@@ -32,9 +32,7 @@ impl Dictionary {
     pub async fn register_word(&self, parameters: &[(&str, &str)]) -> Result<PostUserDictWordResult> {
         let (status, bytes) = self.post("user_dict_word", parameters, Empty::<Bytes>::new()).await?;
         match status {
-            StatusCode::OK => Ok(PostUserDictWordResult::Ok(Uuid::parse_str(&String::from_utf8(
-                bytes.to_vec(),
-            )?)?)),
+            StatusCode::OK => Ok(PostUserDictWordResult::Ok(Uuid::parse_str(&serde_json::from_slice::<String>(&bytes)?)?)),
             StatusCode::UNPROCESSABLE_ENTITY => Ok(PostUserDictWordResult::UnprocessableEntity(
                 serde_json::from_slice(&bytes)?,
             )),
