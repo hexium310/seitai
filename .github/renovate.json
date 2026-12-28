@@ -34,6 +34,11 @@
         "sqlx*"
       ],
       "separateMajorMinor": false
+    },
+    {
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["voicevox/voicevox_engine"],
+      "versioning": "regex:^(?<compatibility>\\w+)-(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
     }
   ]
 }
