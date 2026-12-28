@@ -75,7 +75,7 @@ services:
     read_only: true
 
   database:
-    image: postgres:18
+    image: postgres:19
     environment:
       POSTGRES_DB: seitai
       POSTGRES_USER: seitai
