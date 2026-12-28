@@ -65,14 +65,14 @@ where
 
         if members.is_empty() {
             // When there is no one in a voice channel.
-            tracing::info!("reconnection to {} skipped.", guild.id);
+            tracing::info!(guild = connection.guild_id, "reconnection skipped");
             Ok(None)
         } else if let Some(me) = me && members.len() == 1 {
             // When there is only me with an old session in a voice channel.
-            tracing::info!("disconnecting from {} because I am alone in it.", guild.id);
+            tracing::info!(guild = connection.guild_id, "disconnecting");
             self.disconnect(&connection, &guild, voice_channel, me).await
         } else {
-            tracing::info!("reconnecting to {}.", guild.id);
+            tracing::info!(guild = connection.guild_id, channel = connection.voice_channel_id, "reconnecting");
             self.reconnect(&connection).await
         }
     }

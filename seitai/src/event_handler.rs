@@ -9,7 +9,6 @@ use serenity::{
 };
 use songbird::input::Input;
 use soundboard::sound::SoundId;
-use tracing::instrument;
 
 use crate::{
     audio::AudioRepository,
@@ -68,7 +67,6 @@ where
         })
     }
 
-    #[instrument(skip(self, context))]
     fn ready<'s, 'async_trait>(
         &'s self,
         context: Context,
