@@ -46,7 +46,7 @@ version = "0.1.45"
 version = "2.5.9"
 
 [workspace.dependencies.uuid]
-version = "1.29.3"
+version = "1.30.0"
 features = ["v4", "serde"]
 
 [profile.dev.package."*"]
