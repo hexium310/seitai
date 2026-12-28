@@ -1,9 +1,10 @@
-use std::{borrow::Cow, sync::Arc};
+use std::{borrow::Cow, sync::{Arc, LazyLock}};
 
 use anyhow::{Context as _, Result};
+use chrono::{DateTime, TimeDelta, Utc};
 use futures::lock::Mutex;
 use serenity::{
-    all::{GuildId, User},
+    all::{ChannelId, GuildId, User},
     builder::{CreateInteractionResponse, CreateInteractionResponseMessage},
     client::Context,
     model::{application::CommandInteraction, guild::Guild},
@@ -14,6 +15,8 @@ use soundboard::sound::SoundId;
 use voicevox::Voicevox;
 
 use crate::{regex::{self, SOUNDMOJI}, VoicevoxClient};
+
+static EXPIRES_IN: LazyLock<TimeDelta> = LazyLock::new(|| TimeDelta::hours(2));
 
 pub(crate) async fn get_manager(context: &Context) -> Result<Arc<Songbird>> {
     songbird::get(context)
@@ -75,4 +78,31 @@ pub(crate) fn normalize<'a>(context: &Context, guild_id: &GuildId, users: &[User
 pub(crate) async fn get_voicevox(context: &Context) -> Option<Arc<Mutex<Voicevox>>> {
     let data = context.data.read().await;
     data.get::<VoicevoxClient>().cloned()
+}
+
+pub(crate) fn to_expires_at(datetime: DateTime<Utc>) -> DateTime<Utc> {
+    datetime.checked_add_signed(*EXPIRES_IN).unwrap_or_default()
+}
+
+pub(crate) async fn join(
+    context: &Context,
+    guild_id: GuildId,
+    voice_channel_id: ChannelId,
+) -> Result<()> {
+    let manager = get_manager(context).await?;
+    let call = manager.get_or_insert(guild_id);
+
+    let join = { call.lock().await.join(voice_channel_id).await? };
+    join.await?;
+
+    Ok(())
+}
+
+pub(crate) async fn leave(context: &Context, guild_id: GuildId) -> Result<()> {
+    let manager = get_manager(context).await?;
+    let call = manager.get_or_insert(guild_id);
+
+    call.lock().await.leave().await?;
+
+    Ok(())
 }

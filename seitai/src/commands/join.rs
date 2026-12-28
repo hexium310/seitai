@@ -1,28 +1,20 @@
-use anyhow::{Context as _, Result};
-use hashbrown::HashMap;
-use ordered_float::NotNan;
+use anyhow::Result;
+use chrono::Utc;
+use database::{PgPool, voice_connection};
 use serenity::{
-    all::{ChannelId, GuildId},
     builder::{CreateCommand, CreateEmbed, CreateInteractionResponseMessage},
     client::Context,
     model::{application::CommandInteraction, Colour},
 };
-use songbird::input::Input;
 
-use crate::{
-    audio::{cache::PredefinedUtterance, Audio, AudioRepository},
-    speaker::Speaker,
-    utils::{get_guild, get_manager, respond},
-};
+use crate::utils::{self, get_guild, respond, to_expires_at}
+;
 
-pub(crate) async fn run<Repository>(
+pub(crate) async fn run(
     context: &Context,
-    audio_repository: &Repository,
-    connections: &mut HashMap<GuildId, ChannelId>,
     interaction: &CommandInteraction,
+    pool: &PgPool,
 ) -> Result<()>
-where
-    Repository: AudioRepository<Input = Input> + Send + Sync,
 {
     let guild = match get_guild(context, interaction) {
         Some(guild) => guild,
@@ -54,13 +46,18 @@ where
         },
     };
 
-    let manager = get_manager(context).await?;
-    let call = manager.get_or_insert(guild.id);
+    utils::join(context, guild.id, connect_to).await?;
 
-    let join = { call.lock().await.join(connect_to).await? };
-    join.await?;
+    let now = Utc::now();
 
-    connections.insert(guild.id, interaction.channel_id);
+    voice_connection::create(
+        pool,
+        guild.id.into(),
+        connect_to.into(),
+        interaction.channel_id.into(),
+        now,
+        to_expires_at(now),
+    ).await?;
 
     let message = CreateInteractionResponseMessage::new().embed(
         CreateEmbed::new()
@@ -69,20 +66,6 @@ where
     );
     respond(context, interaction, &message).await?;
 
-    {
-        let mut call = call.lock().await;
-
-        let audio = Audio {
-            text: PredefinedUtterance::Connected.as_ref().to_string(),
-            speaker: "1".to_string(),
-            speed: NotNan::new(Speaker::default_speed()).unwrap(),
-        };
-        let input = audio_repository
-            .get(audio)
-            .await
-            .context("failed to get audio source")?;
-        call.enqueue_input(input).await;
-    }
     Ok(())
 }
 
