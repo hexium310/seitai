@@ -18,6 +18,7 @@ use crate::{
 };
 
 mod audio;
+mod bot;
 mod character_converter;
 mod cli;
 mod commands;
@@ -25,9 +26,9 @@ mod event_handler;
 mod regex;
 mod speaker;
 mod time_keeper;
+mod user_speaker;
 mod utils;
 mod songbird_manager;
-pub(crate) mod bot;
 
 struct VoicevoxClient;
 

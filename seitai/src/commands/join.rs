@@ -7,8 +7,7 @@ use serenity::{
     model::{application::CommandInteraction, Colour},
 };
 
-use crate::utils::{self, get_guild, respond, to_expires_at}
-;
+use crate::utils::{self, get_guild, respond, to_expires_at};
 
 pub(crate) async fn run(
     context: &Context,

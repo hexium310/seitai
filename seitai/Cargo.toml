@@ -16,6 +16,9 @@ features = ["derive"]
 [dependencies.database]
 path = "../crates/database"
 
+[dependencies.enumflags2]
+version = "0.7.12"
+
 [dependencies.futures]
 version = "0.3.34"
 

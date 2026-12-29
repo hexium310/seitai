@@ -3,6 +3,7 @@ use std::{borrow::Cow, error::Error, time::Duration};
 use anyhow::{Context as _, Result, bail};
 use chrono::Utc;
 use database::voice_connection;
+use enumflags2::{BitFlag, BitFlags};
 use futures::{StreamExt, TryFutureExt, future, stream};
 use hashbrown::{HashMap, HashSet};
 use http_body_util::{BodyExt, Empty};
@@ -12,10 +13,9 @@ use hyper::{
     body::{Body, Buf, Bytes},
 };
 use hyper_util::rt::TokioIo;
-use ordered_float::NotNan;
 use regex_lite::{Captures, Regex};
 use serde::{Deserialize, de::DeserializeOwned};
-use serenity::all::{Context, GuildId, Message};
+use serenity::all::{ChannelId, Context, GuildId, Message};
 use songbird::input::Input;
 use soundboard::sound::SoundId;
 use tokio::net::TcpStream;
@@ -24,12 +24,17 @@ use voicevox::dictionary::response::GetUserDictResult;
 
 use crate::{
     audio::{Audio, AudioRepository, cache::PredefinedUtterance},
-    bot::Bot,
+    bot::{
+        core::BotCore,
+        voice::{BotVoice, BotVoiceProcessor},
+    },
     character_converter,
-    event_handler::Handler,
+    event_handler::{
+        Handler,
+        disposition::{EventDisposition, HandledEvent},
+    },
     regex,
-    songbird_manager::SongbirdManager,
-    speaker::Speaker,
+    user_speaker::Speaker,
     utils,
 };
 
@@ -37,13 +42,20 @@ struct MessageHandler<'a, Repository> {
     event_handler: &'a Handler<Repository>,
     context: &'a Context,
     message: &'a Message,
-    observer: MessageObserver<'a>,
+    observer: MessageObserver,
 }
 
-struct MessageObserver<'a> {
+struct MessageObserver {
+    guild_id: GuildId,
+    channel_id: ChannelId,
+    voice: BotVoice,
+}
+
+struct MessageDisposer<'a, Repository> {
+    event_handler: &'a Handler<Repository>,
     context: &'a Context,
     message: &'a Message,
-    songbird_manager: SongbirdManager<'a>,
+    observer: &'a MessageObserver,
 }
 
 #[derive(Deserialize)]
@@ -62,95 +74,60 @@ enum Replacement {
     Katakana(&'static Regex),
 }
 
+#[enumflags2::bitflags]
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum MessageEventType {
+    Text = 1 << 0,
+    Sticker = 1 << 1,
+    Attachment = 1 << 2,
+}
+
 impl<'a, Repository> MessageHandler<'a, Repository>
 where
     Repository: AudioRepository<Input = Input> + Send + Sync,
 {
-    fn new(event_handler: &'a Handler<Repository>, context: &'a Context, message: &'a Message) -> Self {
-        let observer = MessageObserver::new(context, message);
+    async fn new(event_handler: &'a Handler<Repository>, context: &'a Context, message: &'a Message) -> Result<Self> {
+        let observer = MessageObserver::new(event_handler, context, message).await?;
 
-        Self { event_handler, context, message, observer }
-    }
-
-    async fn should_skip(&self) -> Result<bool> {
-        // Skip when the message is authored by bot
-        if self.message.author.bot {
-            return Ok(true);
-        }
-
-        // Skip when the message is outside of the guild
-        let Some(guild_id) = self.message.guild_id else {
-            return Ok(true);
-        };
-
-        let call = self.observer.call().await?;
-
-        // Skip when connection doesn't exist
-        if call.lock().await.current_connection().is_none() {
-            return Ok(true);
-        }
-
-        // Skip when bot isn't connnected to channel
-        let Some(voice_channel_id) = self.observer.channel_id().await? else {
-            return Ok(true);
-        };
-
-        let stored_connection = voice_connection::fetch_by_guild_id(&self.event_handler.database, guild_id.into()).await?;
-        let stored_voice_channel_id_bot_is_in = stored_connection.voice_channel_id;
-        let stored_text_channel_id_bot_observes = stored_connection.text_channel_id;
-
-        let is_bot_connected = stored_voice_channel_id_bot_is_in == voice_channel_id.get();
-        let is_bot_observing = stored_text_channel_id_bot_observes == self.message.channel_id.get();
-
-        // Skip when bot isn't connected to the channel where message was posted
-        if !is_bot_connected || !is_bot_observing {
-            return Ok(true);
-        }
-
-        // Skip when bot isn't connected to the voice channel of guild
-        let Some(channel_bot_at) = self.observer.channel().await? else {
-            return Ok(true)
-        };
-
-        let is_authored_by_voice_channel_member = channel_bot_at
-            .members(&self.context.cache)
-            .with_context(|| format!("failed to get members in channel: {voice_channel_id:?}"))?
-            .into_iter()
-            .map(|member| member.user)
-            .any(|user| self.message.author == user);
-
-        // Skip when message author isn't voice channel member
-        Ok(!is_authored_by_voice_channel_member)
+        Ok(Self {
+            event_handler,
+            context,
+            message,
+            observer,
+        })
     }
 
     async fn handle_sticker(&self) -> Result<()> {
-        let Some(guild_id) = self.message.guild_id else {
-            return Ok(());
-        };
-
-        let Some(channel_id_bot_at) = self.observer.channel_id().await? else {
-            return Ok(());
-        };
-
+        let channel_id = self
+            .observer
+            .voice
+            .channel_id
+            .expect("channel_id should exists because its exsistence is checked in dispose()");
         let sticker_ids = self.message.sticker_items.clone().into_iter().map(|v| v.id.get());
         let soundstickers = database::soundsticker::fetch_by_ids(&self.event_handler.database, sticker_ids.clone())
             .await
-            .with_context(|| format!("failed to fetch soundstickers by ids {:?}", sticker_ids.collect::<Vec<_>>()))?;
+            .with_context(|| {
+                format!(
+                    "failed to fetch soundstickers by ids {:?}",
+                    sticker_ids.collect::<Vec<_>>()
+                )
+            })?;
 
         for soundsticker in soundstickers {
             let sound_id = SoundId::new(soundsticker.sound_id);
-            let sound_guild_id = soundsticker.sound_guild_id.map(GuildId::new).or(Some(guild_id));
+            let sound_guild_id = soundsticker.sound_guild_id.map(GuildId::new);
 
             let mut last_sent = self.event_handler.time_keeper.lock().await;
             // guild_id in params of last_sent is where bot sent sound, not where sound is registered.
-            let key = (guild_id, sound_id);
+            let key = (self.observer.guild_id, sound_id);
             if !last_sent.elapsed(&key, Duration::from_secs(10)) {
                 last_sent.record(key);
                 continue;
             }
 
             sound_id
-                .send(&self.context.http, channel_id_bot_at, sound_guild_id)
+                .send(&self.context.http, channel_id, sound_guild_id)
                 .await
                 .with_context(|| format!("failed to send soundboard sound {sound_id:?}"))?;
             last_sent.record(key);
@@ -159,7 +136,7 @@ where
         Ok(())
     }
 
-    async fn handle_text(&self, speaker: String, speed: f32) -> Result<()> {
+    async fn handle_text(&self) -> Result<()> {
         let voicevox = utils::get_voicevox(self.context)
             .await
             .context("failed to get voicevox client for /dictionary command")
@@ -190,113 +167,203 @@ where
                 (!text.is_empty()).then_some(text)
             });
 
-        let Some(guild_id) = self.observer.guild_id() else {
-            return Ok(());
-        };
-
         for text in lines {
             let audio = Audio {
                 text: text.to_string(),
-                speaker: speaker.clone(),
-                speed: NotNan::new(speed).or(NotNan::new(Speaker::default_speed())).unwrap(),
+                speaker: self.observer.voice.speaker.speaker.clone(),
+                speed: self.observer.voice.speaker.speed,
             };
 
-            self.observer.enqueue(audio, &self.event_handler.audio_repository).await?;
+            self.observer.voice.enqueue(audio, &self.event_handler.audio_repository).await?;
 
             let now = Utc::now();
             voice_connection::update(
                 &self.event_handler.database,
-                guild_id.into(),
+                self.observer.guild_id.into(),
                 now,
                 utils::to_expires_at(now),
-            ).await?;
-
+            )
+                .await?;
         }
 
         Ok(())
     }
 
-    async fn handle_attachment(&self, speaker: String, speed: f32) -> Result<()> {
+    async fn handle_attachment(&self) -> Result<()> {
         let audio = Audio {
             text: PredefinedUtterance::Attachment.as_ref().to_string(),
-            speaker,
-            speed: NotNan::new(speed).or(NotNan::new(Speaker::default_speed())).unwrap(),
+            speaker: self.observer.voice.speaker.speaker.clone(),
+            speed: self.observer.voice.speaker.speed,
         };
 
-        self.observer.enqueue(audio, &self.event_handler.audio_repository).await?;
+        self.observer.voice.enqueue(audio, &self.event_handler.audio_repository).await?;
 
         Ok(())
     }
 
     async fn handle(&self) -> Result<()> {
-        if self.should_skip().await? {
-            return Ok(());
+        let disposer = MessageDisposer::new(
+            self.event_handler,
+            self.context,
+            self.message,
+            &self.observer,
+        ).await?;
+
+        match disposer.dispose().await {
+            EventDisposition::Ignore => (),
+            EventDisposition::Handle(event_type) => {
+                if event_type.contains(MessageEventType::Sticker) {
+                    self.handle_sticker().await?;
+                }
+
+                if event_type.contains(MessageEventType::Text) {
+                    self.handle_text().await?;
+                }
+
+                if event_type.contains(MessageEventType::Attachment) {
+                    self.handle_attachment().await?;
+                }
+            },
         };
-
-        if !self.message.sticker_items.is_empty() {
-            self.handle_sticker().await?;
-        }
-
-        let ids: Vec<i64> = vec![self.message.author.id.into()];
-        let speaker = database::user::fetch_by_ids(&self.event_handler.database, &ids)
-            .await
-            .with_context(|| format!("failed to fetch users by ids: {ids:?}"))?
-            .first()
-            .unwrap_or(&database::user::User::default())
-            .speaker_id
-            .to_string();
-
-        let default = database::user::UserSpeaker::default();
-        let speed = database::user::fetch_with_speaker_by_ids(&self.event_handler.database, &ids)
-            .await
-            .context("failed to fetch speakers")?
-            .first()
-            .unwrap_or(&default)
-            .speed
-            .or(default.speed)
-            .unwrap_or(1.2);
-
-        if !self.message.content.is_empty() {
-            self.handle_text(speaker.clone(), speed).await?;
-        }
-
-        if !self.message.attachments.is_empty() {
-            self.handle_attachment(speaker.clone(), speed).await?;
-        }
 
         Ok(())
     }
 }
 
-impl<'a> MessageObserver<'a> {
-    fn new(context: &'a Context, message: &'a Message) -> Self {
-        Self {
-            context,
-            message,
-            songbird_manager: SongbirdManager::new(context),
-        }
+impl MessageObserver {
+    async fn new<Repository>(event_handler: &Handler<Repository>, context: &Context, message: &Message) -> Result<Self> {
+        let guild_id = message.guild_id.ok_or(anyhow::anyhow!("bot is not in a guild"))?;
+        let channel_id = message.channel_id;
+        let speaker = Speaker::new(&event_handler.database, message.author.id.into()).await?;
+        let voice = BotVoice::new(context, guild_id, speaker).await?;
+
+        Ok(Self {
+            guild_id,
+            channel_id,
+            voice,
+        })
     }
 }
 
-impl<'a> Bot for MessageObserver<'a> {
-    fn context(&self) -> &Context {
-        self.context
-    }
+impl BotCore for MessageObserver {}
 
-    fn guild_id(&self) -> Option<GuildId> {
-        self.message.guild_id
-    }
-
-    fn songbird_manager(&self) -> &SongbirdManager<'_> {
-        &self.songbird_manager
-    }
-}
-
-pub(crate) async fn handle<Repository>(event_handler: &Handler<Repository>, context: &Context, message: &Message) -> Result<()>
+impl<'a, Repository> MessageDisposer<'a, Repository>
 where
     Repository: AudioRepository<Input = Input> + Send + Sync,
 {
-    let handler = MessageHandler::new(event_handler, context, message);
+    async fn new(
+        event_handler: &'a Handler<Repository>,
+        context: &'a Context,
+        message: &'a Message,
+        observer: &'a MessageObserver,
+    ) -> Result<Self> {
+        Ok(Self {
+            event_handler,
+            context,
+            message,
+            observer,
+        })
+    }
+
+    fn is_authored_by_bot(&self) -> bool {
+        self.message.author.bot
+    }
+
+    async fn has_current_connection(&self) -> bool {
+        self.observer.voice.call().lock().await.current_connection().is_some()
+    }
+
+    async fn is_bot_in_suitable_voice_channel_and_observeing_text_channel(&self) -> bool {
+        let stored_connection = voice_connection::fetch_by_guild_id(&self.event_handler.database, self.observer.guild_id.into()).await;
+        let stored_connection = match stored_connection {
+            Ok(connection) => connection,
+            Err(err) => {
+                tracing::error!(
+                    guild = self.observer.guild_id.get(),
+                    err = ?err,
+                    "faield to fetch voice_connection"
+                );
+                return false;
+            },
+        };
+        let stored_voice_channel_id_bot_is_in = stored_connection.voice_channel_id;
+        let stored_text_channel_id_bot_observes = stored_connection.text_channel_id;
+
+        let is_bot_connected = self.observer.voice.channel_id.is_some_and(|channel_id| channel_id == stored_voice_channel_id_bot_is_in);
+        let is_bot_observing = stored_text_channel_id_bot_observes == self.observer.channel_id.get();
+
+        is_bot_connected && is_bot_observing
+    }
+
+    fn is_authored_by_voice_channel_member(&self) -> bool {
+        self
+            .observer
+            .voice
+            .channel
+            .as_ref()
+            .is_some_and(|channel| match channel.members(&self.context.cache) {
+                Ok(members) => members.into_iter().any(|member| member.user == self.message.author),
+                Err(err) => {
+                    tracing::error!(
+                        guild = self.observer.guild_id.get(),
+                        channel = channel.id.get(),
+                        err = ?err,
+                        "faield to get members in channel"
+                    );
+
+                    false
+                },
+            })
+    }
+
+    async fn ignore(&self) -> Option<EventDisposition<BitFlags<MessageEventType>>> {
+        if self.is_authored_by_bot()
+            || !self.has_current_connection().await
+            || !self.is_bot_in_suitable_voice_channel_and_observeing_text_channel().await
+            || !self.is_authored_by_voice_channel_member()
+        {
+            Some(EventDisposition::Ignore)
+        } else {
+            None
+        }
+    }
+
+    async fn dispose(&self) -> EventDisposition<BitFlags<MessageEventType>> {
+        match self.ignore().await {
+            Some(ignore) => ignore,
+            None => {
+                let mut event_type = MessageEventType::empty();
+
+                if !self.message.content.is_empty() {
+                    event_type.insert(MessageEventType::Text);
+                }
+
+                if !self.message.sticker_items.is_empty() {
+                    event_type.insert(MessageEventType::Sticker);
+                }
+
+                if !self.message.attachments.is_empty() {
+                    event_type.insert(MessageEventType::Attachment);
+                }
+
+                EventDisposition::Handle(event_type)
+            },
+        }
+    }
+
+}
+
+impl HandledEvent for BitFlags<MessageEventType> {}
+
+pub(crate) async fn handle<Repository>(
+    event_handler: &Handler<Repository>,
+    context: &Context,
+    message: &Message,
+) -> Result<()>
+where
+    Repository: AudioRepository<Input = Input> + Send + Sync,
+{
+    let handler = MessageHandler::new(event_handler, context, message).await?;
     handler.handle().await
 }
 

@@ -16,6 +16,7 @@ use crate::{
     speaker::Speaker,
 };
 
+mod disposition;
 mod message;
 mod interaction_create;
 mod ready;
