@@ -1,6 +1,6 @@
 services:
   voicevox:
-    image: voicevox/voicevox_engine:cpu-0.26.0
+    image: voicevox/voicevox_engine:cpu-0.27.0
     ports:
       - 50021:50021
     # Removes gosu to run container as unprivileged user
