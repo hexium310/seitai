@@ -7,7 +7,7 @@ resolver = "3"
 version = "1.0.105"
 
 [workspace.dependencies.chrono]
-version = "0.4.45"
+version = "0.4.46"
 default-features = false
 features = ["std", "clock"]
 
