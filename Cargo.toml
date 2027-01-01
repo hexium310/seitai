@@ -19,7 +19,7 @@ version = "1.13.1"
 features = ["client", "http1"]
 
 [workspace.dependencies.hyper-util]
-version = "0.1.22"
+version = "0.1.23"
 features = ["client", "client-legacy", "http1", "tokio"]
 
 [workspace.dependencies.logging]
